@@ -1,0 +1,14 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, phone TEXT DEFAULT '', password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('customer','admin','delivery')), created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS profiles(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, pg_name TEXT DEFAULT '', room TEXT DEFAULT '', address TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS foods(id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL, price INTEGER NOT NULL, category_id INTEGER REFERENCES categories(id), meal TEXT NOT NULL, image TEXT NOT NULL, available INTEGER DEFAULT 1, prep_minutes INTEGER DEFAULT 20, vegetarian INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS slots(id INTEGER PRIMARY KEY, meal TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, capacity INTEGER NOT NULL DEFAULT 30, cutoff_minutes INTEGER NOT NULL DEFAULT 60, active INTEGER DEFAULT 1, UNIQUE(meal,start,end));
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), status TEXT NOT NULL DEFAULT 'Pending', payment_method TEXT NOT NULL, payment_status TEXT NOT NULL, delivery_date TEXT NOT NULL, slot_id INTEGER NOT NULL REFERENCES slots(id), customer_name TEXT NOT NULL, phone TEXT NOT NULL, pg_name TEXT NOT NULL, room TEXT NOT NULL, address TEXT NOT NULL, subtotal INTEGER NOT NULL, delivery_fee INTEGER NOT NULL, total INTEGER NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS orders_schedule_idx ON orders(delivery_date,slot_id,status);
+CREATE TABLE IF NOT EXISTS order_items(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE, food_id INTEGER REFERENCES foods(id), food_name TEXT NOT NULL, price INTEGER NOT NULL, quantity INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), method TEXT NOT NULL, status TEXT NOT NULL, amount INTEGER NOT NULL, reference TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS assignments(order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE, delivery_id INTEGER REFERENCES users(id), picked_at TEXT, delivered_at TEXT, cod_collected INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS login_attempts(identifier_hash TEXT NOT NULL, attempted_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS login_attempts_lookup_idx ON login_attempts(identifier_hash,attempted_at);

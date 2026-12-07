@@ -1,0 +1,31 @@
+{% from "macros.html" import brand %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#F7F5EF">
+  <meta name="description" content="{% if menu_page and menu_category %}Browse available {{ menu_category }} meals on tiffin.saathi. See current dishes, prices and preparation times.{% elif menu_page %}Browse available everyday meals by category on tiffin.saathi.{% else %}Good food. Right on time. Always. Freshly prepared meals for hostel life, delivered on your schedule with tiffin.saathi.{% endif %}">
+  <meta property="og:title" content="{% if menu_page and menu_category %}{{ menu_category }} menu | tiffin.saathi{% elif menu_page %}Explore the menu | tiffin.saathi{% else %}tiffin.saathi - Good food. Right on time. Always.{% endif %}">
+  <meta property="og:description" content="{% if menu_page and menu_category %}Explore the available {{ menu_category }} menu, with current prices and preparation times.{% else %}Your everyday food companion for fresh meals delivered on your schedule.{% endif %}">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <title>{% if menu_page and menu_category %}{{ menu_category }} menu | tiffin.saathi{% elif menu_page %}Explore the menu | tiffin.saathi{% else %}tiffin.saathi - Good food. Right on time. Always.{% endif %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="topline"><span>YOUR HOSTEL, BUT HAPPIER</span><span>Fresh meals, delivered around your schedule{% if app_location %} | {{ app_location }}{% endif %}</span></div>
+  <a class="skip-link" href="#app">Skip to content</a>
+  <header class="nav">
+    {{ brand() }}
+    <nav id="primary-nav" aria-label="Primary navigation"><a href="/menu" onclick="closeNavigation()">Explore menu</a><a href="/#how" onclick="closeNavigation()">How it works</a><a href="/#weekly" onclick="closeNavigation()">Meal plans</a><a href="/#faq" onclick="closeNavigation()">FAQ</a><a id="orders-nav" href="#orders" onclick="go('orders');closeNavigation()" class="hidden">My orders</a><a id="favorites-nav" href="#favorites" onclick="go('favorites');closeNavigation()" class="hidden">Saved meals</a><a id="profile-nav" href="#profile" onclick="go('profile');closeNavigation()" class="hidden">Profile</a><a id="support-nav" href="#support" onclick="go('support');closeNavigation()">Support</a><a id="panel-nav" href="#panel" onclick="go('panel');closeNavigation()" class="hidden">Dashboard</a></nav>
+    <div class="nav-right"><span id="hello" class="hello"></span><button id="login-nav" class="btn btn-quiet" onclick="openAuth()">Log in <span aria-hidden="true">&rarr;</span></button><button id="logout-nav" class="btn btn-quiet hidden" onclick="logout()">Log out</button><button class="btn btn-dark cart-trigger" onclick="openCart()"><svg class="bag-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 13H4L5 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg><span>Cart</span><span id="cart-count" class="count" aria-live="polite">0</span></button><button class="menu-toggle" aria-label="Open navigation" aria-controls="primary-nav" aria-expanded="false" onclick="toggleNavigation(this)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div>
+  </header>
+  <main id="app" tabindex="-1" data-menu-page="{{ 'true' if menu_page else 'false' }}" data-menu-category="{{ menu_category }}"></main>
+  <footer class="site-footer"><div class="footer-main"><div class="footer-brand">{{ brand() }}<p class="footer-tagline">Good food. Right on time. Always.</p><p>Everyday meals for hostel life, made easier to plan.</p></div><div class="footer-column"><h2>Explore menu</h2><a href="/menu">All meals</a><a href="/menu/breakfast">Breakfast</a><a href="/menu/lunch">Lunch</a><a href="/menu/dinner">Dinner</a></div><div class="footer-column"><h2>Your tiffin</h2><a href="/#how">How it works</a><a href="/#weekly">Meal plans preview</a><a href="/#faq">FAQ</a><a href="/#orders" onclick="go('orders');return false">My orders</a></div><div class="footer-column"><h2>Account</h2><p>Sign in to view your saved delivery details and orders.</p><a href="#login" onclick="openAuth();return false">Log in or create an account</a><a href="#support" onclick="go('support');return false">Contact support</a></div></div><div class="footer-bottom"><span>&copy; 2026 tiffin.saathi. Your everyday food companion.</span><span>{% if app_location %}{{ app_location }} | {% endif %}Times shown in India Standard Time</span></div></footer>
+  <div id="modal" class="modal hidden" onclick="if(event.target===this)closeModal()"><section id="modal-content" class="modal-card"></section></div><div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
