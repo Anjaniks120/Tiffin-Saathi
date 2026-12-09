@@ -1,4 +1,4 @@
-import os, sqlite3, secrets, hashlib, hmac, time, json
+import os, sqlite3, secrets, hashlib, hmac, time, json, math
 from datetime import datetime, date, timedelta, timezone
 from functools import wraps
 from zoneinfo import ZoneInfo
@@ -65,10 +65,10 @@ def security_headers(response):
     response.headers['X-Content-Type-Options']='nosniff'
     response.headers['X-Frame-Options']='DENY'
     response.headers['Referrer-Policy']='strict-origin-when-cross-origin'
-    response.headers['Permissions-Policy']='camera=(), microphone=(), geolocation=()'
+    response.headers['Permissions-Policy']='camera=(), microphone=(), geolocation=(self)'
     response.headers['X-Permitted-Cross-Domain-Policies']='none'
     response.headers['Cross-Origin-Opener-Policy']='same-origin'
-    response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' https://images.unsplash.com https://upload.wikimedia.org data:; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' https://images.unsplash.com https://upload.wikimedia.org data:; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; frame-src https://www.openstreetmap.org; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     if request.path.startswith('/api/'): response.headers['Cache-Control']='no-store'
     if PRODUCTION: response.headers['Strict-Transport-Security']='max-age=31536000; includeSubDomains'
     return response
@@ -90,6 +90,7 @@ CREATE INDEX IF NOT EXISTS orders_schedule_idx ON orders(delivery_date,slot_id,s
 CREATE TABLE IF NOT EXISTS order_items(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE, food_id INTEGER REFERENCES foods(id), food_name TEXT NOT NULL, price INTEGER NOT NULL, quantity INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), method TEXT NOT NULL, status TEXT NOT NULL, amount INTEGER NOT NULL, reference TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS assignments(order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE, delivery_id INTEGER REFERENCES users(id), picked_at TEXT, delivered_at TEXT, cod_collected INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS delivery_locations(order_id INTEGER PRIMARY KEY REFERENCES assignments(order_id) ON DELETE CASCADE, latitude REAL NOT NULL CHECK(latitude BETWEEN -90 AND 90), longitude REAL NOT NULL CHECK(longitude BETWEEN -180 AND 180), accuracy_m REAL CHECK(accuracy_m IS NULL OR accuracy_m BETWEEN 0 AND 10000), updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS login_attempts(identifier_hash TEXT NOT NULL, attempted_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS login_attempts_lookup_idx ON login_attempts(identifier_hash,attempted_at);
 CREATE TABLE IF NOT EXISTS favorites(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, food_id INTEGER NOT NULL REFERENCES foods(id) ON DELETE CASCADE, created_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id,food_id));
@@ -129,6 +130,7 @@ def apply_runtime_migrations(conn):
     conn.execute('CREATE INDEX IF NOT EXISTS reviews_food_status_idx ON reviews(food_id,status,created_at)')
     conn.execute("CREATE TABLE IF NOT EXISTS support_tickets(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, order_id INTEGER REFERENCES orders(id), subject TEXT NOT NULL, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Open' CHECK(status IN ('Open','In progress','Resolved','Closed')), admin_reply TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)")
     conn.execute('CREATE INDEX IF NOT EXISTS support_tickets_user_idx ON support_tickets(user_id,created_at)')
+    conn.execute('CREATE TABLE IF NOT EXISTS delivery_locations(order_id INTEGER PRIMARY KEY REFERENCES assignments(order_id) ON DELETE CASCADE, latitude REAL NOT NULL CHECK(latitude BETWEEN -90 AND 90), longitude REAL NOT NULL CHECK(longitude BETWEEN -180 AND 180), accuracy_m REAL CHECK(accuracy_m IS NULL OR accuracy_m BETWEEN 0 AND 10000), updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
 
 def connect_database():
     """Open one request-scoped DB-API connection for local SQLite or Turso."""
@@ -575,6 +577,53 @@ def my_orders():
     else: rows=db().execute(sql+' ORDER BY o.delivery_date DESC,o.created_at DESC')
     return jsonify(orders=[order_dict(r) for r in rows])
 
+@app.get('/api/orders/<int:oid>/location')
+@auth('customer')
+def customer_order_location(oid):
+    c=db()
+    order=c.execute('SELECT status FROM orders WHERE id=? AND user_id=?',(oid,g.user['id'])).fetchone()
+    if not order:return err('Order not found.',404)
+    if order['status']!='Out for Delivery':return jsonify(available=False,status=order['status'])
+    location=c.execute('SELECT latitude,longitude,accuracy_m,updated_at FROM delivery_locations WHERE order_id=?',(oid,)).fetchone()
+    if not location:return jsonify(available=False,status=order['status'])
+    return jsonify(available=True,status=order['status'],location=dict(location))
+
+@app.put('/api/delivery/orders/<int:oid>/location')
+@auth('delivery')
+def update_delivery_location(oid):
+    b=json_body()
+    try:
+        latitude=b.get('latitude');longitude=b.get('longitude');accuracy=b.get('accuracy_m')
+        if isinstance(latitude,bool) or isinstance(longitude,bool) or not isinstance(latitude,(int,float)) or not isinstance(longitude,(int,float)):
+            raise ValueError
+        latitude=float(latitude);longitude=float(longitude)
+        if not math.isfinite(latitude) or not math.isfinite(longitude) or not -90<=latitude<=90 or not -180<=longitude<=180:raise ValueError
+        if accuracy is not None:
+            if isinstance(accuracy,bool) or not isinstance(accuracy,(int,float)):raise ValueError
+            accuracy=float(accuracy)
+            if not math.isfinite(accuracy) or not 0<=accuracy<=10000:raise ValueError
+    except (TypeError,ValueError):return err('Send valid latitude and longitude coordinates.',400)
+    c=db()
+    assignment=c.execute('SELECT a.delivery_id,o.status FROM assignments a JOIN orders o ON o.id=a.order_id WHERE a.order_id=?',(oid,)).fetchone()
+    if not assignment or assignment['delivery_id']!=g.user['id']:return err('This order is not assigned to your route.',403)
+    if assignment['status']!='Out for Delivery':return err('Location sharing is available only while an order is out for delivery.',409)
+    c.execute('''INSERT INTO delivery_locations(order_id,latitude,longitude,accuracy_m,updated_at)
+                 VALUES(?,?,?,?,CURRENT_TIMESTAMP)
+                 ON CONFLICT(order_id) DO UPDATE SET latitude=excluded.latitude,longitude=excluded.longitude,
+                 accuracy_m=excluded.accuracy_m,updated_at=CURRENT_TIMESTAMP''',(oid,latitude,longitude,accuracy))
+    updated=c.execute('SELECT updated_at FROM delivery_locations WHERE order_id=?',(oid,)).fetchone()['updated_at']
+    c.commit()
+    return jsonify(ok=True,updated_at=updated)
+
+@app.delete('/api/delivery/orders/<int:oid>/location')
+@auth('delivery')
+def stop_delivery_location(oid):
+    c=db()
+    assignment=c.execute('SELECT delivery_id FROM assignments WHERE order_id=?',(oid,)).fetchone()
+    if not assignment or assignment['delivery_id']!=g.user['id']:return err('This order is not assigned to your route.',403)
+    c.execute('DELETE FROM delivery_locations WHERE order_id=?',(oid,));c.commit()
+    return jsonify(ok=True)
+
 @app.get('/api/notifications')
 @auth('customer')
 def my_notifications():
@@ -912,6 +961,7 @@ def delivery_update(oid):
             changed=c.execute("UPDATE orders SET status='Delivered' WHERE id=? AND status='Out for Delivery'",(oid,))
             if changed.rowcount!=1:c.rollback();return err('The order status changed. Refresh and try again.',409)
             c.execute('UPDATE assignments SET delivered_at=CURRENT_TIMESTAMP WHERE order_id=?',(oid,))
+            c.execute('DELETE FROM delivery_locations WHERE order_id=?',(oid,))
             c.execute('INSERT INTO notifications(user_id,order_id,kind,message) VALUES(?,?,?,?)',(order['user_id'],oid,'order_status',f'Order {order["code"]} was delivered.'))
         elif action=='collected':
             if order['payment_method']!='COD':c.rollback();return err('This order does not require cash collection.',409)

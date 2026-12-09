@@ -515,6 +515,48 @@ class PlatformFlows(unittest.TestCase):
         self.assertEqual(self.request('PATCH',f"/api/admin/orders/{o['id']}",{'status':'Cancelled'}).status_code,409)
         self.assertEqual(self.request('PATCH', f"/api/delivery/orders/{o['id']+999}", {'action':'picked'}).status_code,403)
 
+    def test_live_delivery_location_is_private_validated_and_removed_on_delivery(self):
+        self.login()
+        order=self.request('POST','/api/orders',self.delivery()).json['order']
+        self.request('POST','/api/logout')
+        self.login('admin@example.com','admin123')
+        for status in ('Confirmed','Preparing','Ready for Pickup'):
+            self.assertEqual(self.request('PATCH',f"/api/admin/orders/{order['id']}",{'status':status}).status_code,200)
+        c=webapp.sqlite3.connect(webapp.DB)
+        delivery_id=c.execute("SELECT id FROM users WHERE role='delivery'").fetchone()[0]
+        c.close()
+        self.assertEqual(self.request('PATCH',f"/api/admin/orders/{order['id']}",{'delivery_id':delivery_id}).status_code,200)
+        self.request('POST','/api/logout')
+        self.login('delivery@example.com','delivery123')
+        self.assertEqual(self.request('PUT',f"/api/delivery/orders/{order['id']}/location",{'latitude':19.076,'longitude':72.8777}).status_code,409)
+        self.assertEqual(self.request('PATCH',f"/api/delivery/orders/{order['id']}",{'action':'picked'}).status_code,200)
+        invalid=self.request('PUT',f"/api/delivery/orders/{order['id']}/location",{'latitude':91,'longitude':-73})
+        self.assertEqual(invalid.status_code,400)
+        self.assertEqual(self.request('PUT',f"/api/delivery/orders/{order['id']}/location",{'latitude':19.076,'longitude':72.8777,'accuracy_m':12}).status_code,200)
+        self.request('POST','/api/logout')
+        self.login()
+        location=self.client.get(f"/api/orders/{order['id']}/location")
+        self.assertEqual(location.status_code,200)
+        self.assertTrue(location.json['available'])
+        self.assertEqual(location.json['location']['latitude'],19.076)
+        self.request('POST','/api/logout')
+        self.login('delivery@example.com','delivery123')
+        self.assertEqual(self.request('DELETE',f"/api/delivery/orders/{order['id']}/location").status_code,200)
+        self.request('POST','/api/logout')
+        self.login()
+        self.assertFalse(self.client.get(f"/api/orders/{order['id']}/location").json['available'])
+        self.request('POST','/api/logout')
+        self.assertEqual(self.request('POST','/api/register',{'name':'Another Resident','email':'other@example.com','phone':'1234567890','password':'password123'}).status_code,200)
+        self.assertEqual(self.client.get(f"/api/orders/{order['id']}/location").status_code,404)
+        self.request('POST','/api/logout')
+        self.login('delivery@example.com','delivery123')
+        self.assertEqual(self.request('PATCH',f"/api/delivery/orders/{order['id']}",{'action':'delivered'}).status_code,200)
+        self.request('POST','/api/logout')
+        self.login()
+        stopped=self.client.get(f"/api/orders/{order['id']}/location")
+        self.assertEqual(stopped.status_code,200)
+        self.assertFalse(stopped.json['available'])
+
 
 if __name__ == '__main__':
     unittest.main()
